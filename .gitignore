@@ -1,0 +1,9 @@
+build/
+.DS_Store
+# Keys never belong in the repository.
+*.key
+*.pem
+*.p12
+update-key
+.env*
+.claude/
