@@ -49,3 +49,7 @@ Every scene is path-traced by Vinyl's own Metal renderer, then re-lit live on yo
 ```
 
 Wood and plaster textures: [Poly Haven](https://polyhaven.com) (CC0).
+
+## Licence
+
+[MIT](LICENSE)
