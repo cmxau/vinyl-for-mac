@@ -1,0 +1,77 @@
+# main publishes v<VERSION> once; dev replaces the "nightly" prerelease on every push.
+# Needs the plates release (plates.sh) and, for main, the UPDATE_KEY secret. See docs/releasing.md.
+name: Release
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref_name }}
+jobs:
+  dmg:
+    if: github.ref_name == 'main' || github.ref_name == 'dev'
+    runs-on: macos-26
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Decide what to publish
+        id: plan
+        run: |
+          version=$(cat VERSION)
+          if [ "$GITHUB_REF_NAME" = dev ]; then
+            tag=nightly
+            version="$version.$GITHUB_RUN_NUMBER"
+          else
+            tag="v$version"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "::notice::$tag is already released. Raise VERSION to publish the next one."
+              exit 0
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Lint
+        if: steps.plan.outputs.tag
+        run: swift format lint --strict --recursive Sources
+      - name: Fetch the rendered scenes
+        if: steps.plan.outputs.tag
+        run: |
+          mkdir -p build
+          gh release download plates --pattern plates.tar --dir build
+          shasum -a 256 -c plates.sha256 ||
+            { echo "::error::The scene archive is not the one committed in plates.sha256."; exit 1; }
+          tar -xf build/plates.tar -C build plates
+          test "$(cat build/plates/sources.sha)" = "$(cat Sources/Render/*.swift Resources/tracer.metal Resources/textures/* | shasum)" ||
+            { echo "::error::The scenes are out of date. Run ./build.sh and ./plates.sh, and commit plates.sha256."; exit 1; }
+          touch build/plates/*/.done
+      - name: Build the DMG
+        if: steps.plan.outputs.tag
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          ./build.sh
+          mkdir build/dmg
+          cp -R build/Vinyl.app build/dmg/
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname Vinyl -srcfolder build/dmg -format UDZO build/Vinyl.dmg
+      - name: Publish the release
+        if: steps.plan.outputs.tag && steps.plan.outputs.tag != 'nightly'
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          build/Vinyl.app/Contents/MacOS/Vinyl --sign build/Vinyl.dmg
+          gh release create "$TAG" build/Vinyl.dmg build/Vinyl.dmg.sig --target "$GITHUB_SHA" --generate-notes
+      - name: Publish the nightly
+        if: steps.plan.outputs.tag == 'nightly'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          gh release delete nightly --cleanup-tag --yes || true
+          gh release create nightly build/Vinyl.dmg --target "$GITHUB_SHA" --prerelease \
+            --title "Nightly $VERSION" --notes "Built from dev at $GITHUB_SHA. Untested; expect rough edges."
