@@ -31,9 +31,13 @@ extension Mesh {
         let rows = 12, cols = 8
         func point(_ i: Int, _ j: Int, _ lift: Float) -> V {
             let t = Float(i) / Float(rows), u = Float(j) / Float(cols) * 2 - 1, w = width(t)
-            let back = lobe * u * u * max(0, 1 - 4 * t)
-            var p = base + f * (length * t - back * length) + side * (u * w)
-            p += up * (fold * w * u * u + lift * sqrt(max(0, 1 - u * u)) * sin(.pi * min(max(t, 0.03), 0.97)))
+            // Typed and in small steps: older Swift compilers give up on these as single expressions.
+            let back: Float = lobe * u * u * max(0, 1 - 4 * t)
+            var p: V = base + f * (length * t - back * length)
+            p += side * (u * w)
+            let round: Float = sqrt(max(0, 1 - u * u)), taper: Float = sin(Float.pi * min(max(t, 0.03), 0.97))
+            let rise: Float = fold * w * u * u + lift * round * taper
+            p += up * rise
             p.y -= droop * t * t * length
             return p
         }
